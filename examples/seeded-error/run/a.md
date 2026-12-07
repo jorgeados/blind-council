@@ -3,28 +3,28 @@ CONFIDENCE: high
 
 ## Errors
 
-- “1,200 x 8 + 400 x 16 = 12,800 invoices.” The total is **16,000 invoices**: 9,600 during peak hours plus 6,400 during other hours.
-- “A full day takes 13 database queries.” At 1,000 invoices per page, 16,000 invoices require **16 page queries**, assuming no additional queries.
-- “POST requests are idempotent, so a retry cannot create a second export file for the same day.” POST does not guarantee idempotency. The endpoint must explicitly implement protection against duplicate effects.
+- “1,200 x 8 + 400 x 16 = 12,800 invoices.” The calculation gives **16,000 invoices**: 9,600 during peak hours plus 6,400 during other hours.
+- “A full day takes 13 database queries.” At 1,000 invoices per page, 16,000 invoices require **16 data-page queries**. The implementation may need additional queries to detect completion.
+- “POST requests are idempotent, so a retry cannot create a second export file for the same day.” POST is not inherently idempotent. This endpoint could implement idempotency, but the document provides no such guarantee. A fixed filename alone does not establish safe retries.
 
 ## Missing
 
-- Which day's invoices the 02:00 UTC run exports, including the timezone and cutoff.
-- How pagination avoids skipped or repeated invoices if records change during export.
-- How the job publishes a complete file and distinguishes it from a partial file. Checking only whether a file exists cannot establish completion.
-- How the endpoint makes retries safe, including when an export succeeds but its response is lost.
+- The definition of “each day,” including its timezone and date boundaries.
+- A consistent selection and pagination strategy that prevents skipped or repeated invoices when records change during export.
+- Explicit retry behavior: how requests identify the same export date and how incomplete uploads are prevented from appearing as finished files.
+- An alert condition that verifies a complete file for the expected date. File existence alone does not establish successful export.
 
 ## Disagreements
 
-Equal row counts are insufficient grounds for switching finance to the new files. Both files could contain 16,000 rows while one has incorrect amounts or substitutes duplicate invoices for missing invoices. The comparison should check invoice IDs and every exported field.
+Equal row counts for seven consecutive days are insufficient grounds for switching finance to the new files. Two files can have equal counts while containing different invoices or incorrect amounts. For example, replacing one invoice with a duplicate preserves the count.
 
 ## Would change
 
-1. Correct the daily total to 16,000 invoices and the page-query count to 16.
-2. Define the export interval, such as the previous UTC calendar day, and use a consistent database snapshot with deterministic pagination.
-3. Replace the POST claim with an explicit retry contract: use an export-date idempotency key, enforce one export per date, and publish the final file only after writing completes. Alert if that day's export has not completed by 03:00 UTC.
-4. Keep the seven-day shadow period, but require matching invoice IDs, amounts, customer IDs, and currency codes, plus no duplicate invoice IDs.
+1. Correct the daily volume to 16,000 invoices and the data-page count to 16.
+2. Replace the POST claim with an explicit guarantee: repeated requests for the same export date produce one complete, consistently defined export.
+3. Define the daily selection window, consistent pagination, and publication of completed files. Alert if the expected date’s complete export is unavailable.
+4. During shadow mode, compare invoice IDs and every exported field, and check for duplicate IDs. Keep the seven-day requirement.
 
 ## Strongest part
 
-The design has a clear schedule, a simple file format, bounded retries, an alert deadline, and a shadow rollout. Preserving amounts as integer cents avoids introducing rounding during export.
+The daily filename, integer-cent amounts, bounded retries, alert deadline, and shadow rollout form a practical foundation. Keeping amounts in cents avoids introducing rounding during export, provided the source amounts already use that representation.

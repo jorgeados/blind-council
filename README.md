@@ -13,7 +13,7 @@ It runs as an agent skill in Claude Code, Codex and Cursor, and as a plain shell
 planted errors: a wrong sum, a page count that follows from it, and the claim that POST requests are idempotent.
 
 ```bash
-skills/blind-council/scripts/council.sh --artifact examples/seeded-error/artifact.md --seats codex,claude --outdir /tmp/review-demo
+skills/blind-council/scripts/council.sh --artifact examples/seeded-error/artifact.md --outdir /tmp/review-demo
 ```
 
 The result block from a real run (trimmed). The recording also set `COUNCIL_CODEX_MODEL=gpt-6-astra`:
@@ -22,28 +22,31 @@ The result block from a real run (trimmed). The recording also set `COUNCIL_CODE
 ===== COUNCIL RESULT =====
 mode: review
 outdir: <outdir>
-  codex (OpenAI): OK model=gpt-6-astra effort=high time=18s
-  gemini (Google): SKIPPED (not in --seats)
+  codex (OpenAI): OK model=gpt-6-astra effort=high time=16s
+  gemini (Google): OK model=gemini-4-carbon effort=high time=81s
   claude (Anthropic): UNAVAILABLE: claude CLI is not signed in; run claude, then type /login (...)
-files: codex a.*, claude c.*
-seated: 1 / 3 (codex)
-note: one seat answered. Report it as a second opinion, never as a consensus.
+files: codex a.*, gemini b.*, claude c.*
+seated: 2 / 3 (codex, gemini)
 ```
 
-The codex seat found all three planted errors and listed no false error. Part of the matrix and the ruling:
+Each seat that answered found all three planted errors and listed no false error. Part of the matrix and the
+ruling:
 
 | Claim or finding | Codex (OpenAI) | Gemini (Google) | Claude (Anthropic) | Agreement |
 |---|---|---|---|---|
-| Error: the daily total is 16,000, not 12,800 | supports | not seated | not seated | one seat (OpenAI) |
-| Error: POST is not idempotent by definition | supports | not seated | not seated | one seat (OpenAI) |
-| Missing: how a finished file is told apart from a partial one | supports | not seated | not seated | one seat (OpenAI) |
+| Error: the daily total is 16,000, not 12,800 | supports | supports | not seated | **consensus**, two outside labs (OpenAI, Google) |
+| Error: POST is not idempotent by definition | supports | supports | not seated | **consensus**, two outside labs (OpenAI, Google) |
+| Missing: how a finished file is told apart from a partial one | supports | supports | not seated | **consensus**, two outside labs (OpenAI, Google) |
+| Missing: which invoice states are exported, and what happens to late changes | silent | supports | not seated | **unique** (Google) |
 
-Ruling: the three planted errors are overturned after a check by hand; the schedule, integer cents, bounded
-retries, alert and shadow week are upheld.
+Ruling: the three planted errors are overturned, each found by both seats and checked by hand; integer cents,
+the shadow week and the 03:00 UTC check are upheld. Of the 15 rows, 10 reached consensus and 5 came from one
+seat only.
 
-This recording has one seat. The Claude CLI's sign-in had expired on the recording machine, and no Gemini
-key was available, so it shows the output format and one outside opinion. The full run, with the prompt and
-the answer, is in [examples/seeded-error/run/](examples/seeded-error/run/).
+This recording has two of the three seats. Claude wrote the note, so both seats that answered are outside
+labs, and the missing seat is the one from the author's lab: the Claude CLI's sign-in had expired on the
+recording machine. The full run, with the prompt, both answers and the whole matrix, is in
+[examples/seeded-error/run/](examples/seeded-error/run/).
 
 ## Why blind review
 
@@ -122,7 +125,7 @@ no network call and need no sign-in.
 
 ## Results
 
-No evaluation has been run. The example above is the only recorded result, and one seat on one document says
+No evaluation has been run. The example above is the only recorded result, and two seats on one document say
 little. [eval/README.md](eval/README.md) specifies a seeded-error evaluation that would show whether the
 council finds more real errors than its best single seat, and at what cost in false findings.
 
@@ -135,7 +138,7 @@ council finds more real errors than its best single seat, and at what cost in fa
 - **Agreement is evidence and decides nothing.** Models from different labs share many training sources and
   can be wrong together.
 - **Cost and time.** A run makes up to three calls to large models at high effort, under your own plans and
-  API billing. The example took 18 seconds; long documents take minutes.
+  API billing. In the example the codex seat took 16 seconds and the gemini seat 81; long documents take minutes.
 - **The codex seat can read any file your user can read.** Its sandbox blocks writes only. A prompt injection
   inside a reviewed document could pull a local secret into the request sent to OpenAI. Do not review
   untrusted text on a machine that holds secrets you would not send to OpenAI.
@@ -143,9 +146,11 @@ council finds more real errors than its best single seat, and at what cost in fa
   output folder or the other seats' processes. The names keep what it finds uninformative.
 - **With `--repo`, the gemini seat sees only the prompt.** Paste the code the claims depend on into the
   document, so that all three seats share that evidence.
-- **Tested on macOS** with codex-cli 0.164.0 and claude 2.1.330. The Gemini seat is tested against a local stub
-  server only. The CI workflow covers Linux and has not run yet. On Windows, only WSL (Windows Subsystem for
-  Linux) can work, and it is untested.
+- **Tested on macOS** with codex-cli 0.164.0. The gemini seat's automated tests use a local stub server;
+  against Google's API it has answered once, in the example above. The claude seat has not answered in a run
+  of this version: its isolation was probed in October 2026 on claude 2.1.284, its flags were checked against
+  claude 2.1.330, and the recording machine's sign-in had expired. The CI workflow covers Linux and has not
+  run yet. On Windows, only WSL (Windows Subsystem for Linux) can work, and it is untested.
 - **Each seat runs under your own account** and that provider's terms.
 - **CLIs change.** After an upgrade, rerun the isolation checks in setup.md.
 

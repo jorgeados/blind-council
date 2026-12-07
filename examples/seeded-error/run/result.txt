@@ -1,10 +1,8 @@
 ===== COUNCIL RESULT =====
 mode: review
 outdir: <outdir>
-  codex (OpenAI): OK model=gpt-6-astra effort=high time=18s
-  gemini (Google): SKIPPED (not in --seats)
+  codex (OpenAI): OK model=gpt-6-astra effort=high time=16s
+  gemini (Google): OK model=gemini-4-carbon effort=high time=81s
   claude (Anthropic): UNAVAILABLE: claude CLI is not signed in; run claude, then type /login (error: authentication_failed: Failed to authenticate: OAuth session expired and could not be refreshed)
-files: codex a.*, claude c.*
-seated: 1 / 3 (codex)
-note: one seat answered. Report it as a second opinion, never as a consensus.
-note: if a model from OpenAI wrote the work, this answer is a fresh-context self-check, not a cross-lab review.
+files: codex a.*, gemini b.*, claude c.*
+seated: 2 / 3 (codex, gemini)

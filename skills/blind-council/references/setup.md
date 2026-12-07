@@ -4,7 +4,7 @@
 |---|---|---|
 | `codex-cli` | 0.164.0 | Isolation probes (October 2026); every flag below in `--help` (December 2026) |
 | `claude` | 2.1.284, 2.1.330 | Isolation probes on 2.1.284 (October 2026); every flag below in `--help` on 2.1.330 (December 2026) |
-| Gemini API | `v1beta` generateContent | Request and response shape from Google's API reference (December 2026); tested against a local stub server only |
+| Gemini API | `v1beta` generateContent | Request and response shape from Google's API reference (December 2026); one real run with `gemini-4-carbon` (December 2026, the recorded example); the automated tests use a local stub server |
 
 The Codex feature names appear in `codex features list`, and the Codex `-c` keys pass `codex exec --strict-config`.
 
