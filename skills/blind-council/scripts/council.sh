@@ -34,6 +34,7 @@ CLAUDE_EFFORT="${COUNCIL_CLAUDE_EFFORT:-high}"
 TIMEOUT="${COUNCIL_TIMEOUT:-600}"
 
 MODE="review"; ARTIFACT=""; QUESTION=""; REPO=0; OUTDIR=""; SEATS_ARG="$(echo $ALL_SEATS | tr ' ' ',')"
+LINT=1; LINT_ALLOW=""
 
 usage() {
   cat <<'USAGE'
@@ -52,7 +53,13 @@ Usage: council.sh --artifact <file> [options]
                               runs in an empty temporary directory.
   --outdir <dir>              where the answers, statuses and live logs go (default: a new temporary
                               directory). Files: a.* for codex, b.* for gemini, c.* for claude.
+  --lint-allow <list>         words or categories the blinding check accepts, comma separated
+                              (categories: attribution, first-person, council, pressure)
+  --no-lint                   skip the blinding check of --artifact and --question
   -h, --help
+
+Exit: 0 at least one seat answered, 1 no seat answered, 2 usage error,
+      3 the blinding check found words that could break the blinding (nothing was sent).
 
 Env: COUNCIL_CODEX_MODEL (default: the Codex config model), COUNCIL_CODEX_EFFORT (default: high;
      "config" keeps config.toml's effort),
@@ -78,6 +85,8 @@ while [ $# -gt 0 ]; do
     --outdir)   need_value "$1" $#; OUTDIR="$2"; shift 2 ;;
     --seats)    need_value "$1" $#; SEATS_ARG="$2"; shift 2 ;;
     --repo)     REPO=1; shift ;;
+    --no-lint)  LINT=0; shift ;;
+    --lint-allow) need_value "$1" $#; LINT_ALLOW="$2"; shift 2 ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -119,6 +128,29 @@ done
 set +f
 [ -n "$SEATS" ] || die "--seats named no seat"
 ALL_COUNT=$(set -- $ALL_SEATS; echo $#)   # the report counts against every seat, requested or not
+
+# ---- blinding check ----------------------------------------------------------
+# Every seat receives --artifact and --question. Before anything is written or sent, check
+# them for words that reveal who wrote the text, reveal that several models review it, or
+# push toward a verdict. The host fixes the text, or accepts words on purpose.
+if [ "$LINT" -eq 1 ]; then
+  set --
+  [ -z "$ARTIFACT" ] || set -- "$ARTIFACT"
+  if [ -n "$QUESTION" ] && [ -f "$QUESTION" ]; then set -- "$QUESTION" "$@"; fi
+  if [ -n "$QUESTION" ] && [ ! -f "$QUESTION" ]; then   # question text: the check reads it on stdin
+    findings="$(printf '%s\n' "$QUESTION" \
+      | "$SCRIPT_DIR/lint_blinding.sh" --allow "$LINT_ALLOW" --label "--question" -- - "$@" 2>&1)"; lint_rc=$?
+  else
+    findings="$("$SCRIPT_DIR/lint_blinding.sh" --allow "$LINT_ALLOW" -- "$@" 2>&1)"; lint_rc=$?
+  fi
+  case "$lint_rc" in
+    0) ;;
+    1) printf '%s\n' "$findings" >&2
+       echo "ERROR: the blinding check stopped the run, and nothing was sent. Reword the input (see \"Preparing the artifact\" in SKILL.md), or accept words that must stay with --lint-allow <word or category,...>, or skip the check with --no-lint." >&2
+       exit 3 ;;
+    *) die "the blinding check could not run (${findings:-lint_blinding.sh missing beside council.sh}); pass --no-lint to skip it" ;;
+  esac
+fi
 
 PY_OK=0   # the claude seat streams through a small python filter when python3 works
 # -I (isolated mode) keeps the current directory off Python's module path, so a json.py
@@ -410,7 +442,7 @@ EOF
     for name in $mcp_off; do set -- "$@" -c "mcp_servers.$name.enabled=false"; done
     [ "$m" = "config" ] || set -- "$@" -m "$m"
     [ "$CODEX_EFFORT" = "config" ] || set -- "$@" -c "model_reasoning_effort=\"$CODEX_EFFORT\""
-    run_limited "$TIMEOUT" codex "$@" - < "$PROMPT" >> "$log" 2>&1
+    ( cd "$SEAT_CWD" && run_limited "$TIMEOUT" codex "$@" - < "$PROMPT" >> "$log" 2>&1 )
     rc=$?
     seg="$(log_since "$log" "$off")"
     if [ "$rc" -eq 0 ] && [ -s "$out" ]; then

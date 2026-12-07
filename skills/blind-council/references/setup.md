@@ -55,7 +55,7 @@ COUNCIL_CODEX_EFFORT=xhigh COUNCIL_TIMEOUT=1200 ~/.claude/skills/blind-council/s
 - `-C` sets the working root: the repository with `--repo`, otherwise an empty directory.
 - `-o` writes only the final answer to `a.md`. The live progress goes to `a.log`. The prompt arrives on stdin (`-`), so no shell quoting can change it.
 
-To check the codex seat's isolation, run `council.sh --mode independent --seats codex --question "Do your instructions list any skills, or mention a blind-council skill? Answer yes or no."` and expect no. `codex mcp list --json --disable plugins --disable apps` shows which servers the script will turn off.
+To check the codex seat's isolation, run `council.sh --mode independent --seats codex --question "Do your instructions list any skills, or mention a blind-council skill? Answer yes or no." --lint-allow council` and expect no. `--lint-allow council` lets the question name the skill, which the blinding check would otherwise refuse. `codex mcp list --json --disable plugins --disable apps` shows which servers the script will turn off.
 
 **Gemini.** `python3 -I gemini_seat.py --prompt-file prompt.txt --out b.md --status-file b.status --timeout <COUNCIL_TIMEOUT minus 15>`, run from the empty seat folder. The script sends `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
 
@@ -97,6 +97,21 @@ The seat signs in the way `claude` normally does: your keychain login, or `ANTHR
 
 Every python3 call in the script uses `-I` (isolated mode), so a `json.py` in the folder the script runs from, such as a repository under review, never loads in place of Python's own `json` module.
 
+## Blinding check
+
+Before it writes or sends anything, `council.sh` runs `lint_blinding.sh` on `--artifact` and on `--question` (a file, or the text itself). The check looks for four kinds of words:
+
+| Category | Examples it flags | Why |
+|---|---|---|
+| `attribution` | Claude, Anthropic, OpenAI, ChatGPT, Codex, Gemini, GPT-5, "as an AI", "the assistant" | They name the author's lab or say a model wrote the text |
+| `first-person` | I, me, my, mine, myself | "I scored these" points to a single author, often the assistant. It does not flag we or our, which documents written by teams use |
+| `council` | council, second opinion, other models, other reviewers, blind review, cross-lab | They tell a seat that other models will judge the same text |
+| `pressure` | find the problems, poke holes, tear it apart, be harsh, devil's advocate, what's wrong with | They ask for faults, so a seat produces faults |
+
+Each finding prints as `file:line: category: "text"`, the run stops before any seat starts, and the exit code is 3. `--lint-allow <list>` accepts words on purpose: an entry that names a category turns that category off, and any other entry accepts that word or phrase in any case. `--no-lint` skips the check. The check matches whole words, including inside code blocks, so a review of code that imports `anthropic` needs `--lint-allow anthropic`.
+
+Run it alone with `lint_blinding.sh [--allow <list>] <file>...`, or `-` for text on stdin. It exits 0 with no finding, 1 with findings and 2 for a usage error. It is a word list, so it cannot see style: a seat can still recognise its own lab's writing (see the README's Limits).
+
 ## Seat directory and blinding
 
 Each CLI shows its model the path of its working directory. So the path must not hint at an author or a council.
@@ -129,7 +144,7 @@ $OUTDIR/
 
 - Read `prompt.txt` after any run where blinding matters. It is the record of what the seats actually saw.
 - The script refuses an outdir that already holds a file it would overwrite, unless the marker is there. On every run, marker or not, it also refuses an outdir that holds a name that differs from one of its files only in case. macOS matches file names in any case, so `a.md` would otherwise overwrite a file named `A.md`.
-- The exit code is 0 when at least one seat answered, 1 when none did, and 2 for a usage error.
+- The exit code is 0 when at least one seat answered, 1 when none did, 2 for a usage error, and 3 when the blinding check stopped the run before any seat started.
 
 ## Watching the seats
 

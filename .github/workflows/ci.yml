@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Syntax check
+        run: |
+          for f in skills/blind-council/scripts/*.sh tests/run.sh tests/fake-bin/*; do
+            bash -n "$f"
+          done
+          python3 -m py_compile skills/blind-council/scripts/gemini_seat.py tests/stub_gemini.py
+
+      - name: Install shellcheck
+        if: runner.os == 'macOS'
+        run: brew install shellcheck
+
+      - name: shellcheck
+        run: >-
+          shellcheck -S warning
+          skills/blind-council/scripts/council.sh
+          skills/blind-council/scripts/lint_blinding.sh
+          tests/run.sh tests/fake-bin/codex tests/fake-bin/claude tests/fake-bin/python3
+
+      - name: Offline tests
+        run: tests/run.sh

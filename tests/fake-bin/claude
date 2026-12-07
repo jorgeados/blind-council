@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Stand-in for the Claude Code CLI in the offline tests. It records how council.sh called it
+# (arguments, working directory, environment and stdin) in STUB_LOG_DIR, then acts as
+# STUB_CLAUDE says: ok (default), signin, limit, badmodel or hang. It speaks the
+# stream-json event format, or plain text with --output-format text.
+set -u
+log_dir="${STUB_LOG_DIR:?STUB_LOG_DIR is not set}"
+{ echo "--- call"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$log_dir/claude.argv"
+pwd -P > "$log_dir/claude.cwd"
+env | LC_ALL=C sort > "$log_dir/claude.env"
+cat > "$log_dir/claude.stdin"
+fmt=""; model=""; tools=""; prev=""
+for a in "$@"; do
+  case "$prev" in --output-format) fmt="$a" ;; --model) model="$a" ;; --tools) tools="$a" ;; esac
+  prev="$a"
+done
+# The answer, already escaped for a JSON string.
+ANSWER='VERDICT: SOUND_WITH_GAPS\nCONFIDENCE: medium\n\n## Errors\nNone\n\n## Missing\nA rollback plan.\n\n## Disagreements\nNone\n\n## Would change\nAdd a rollback plan.\n\n## Strongest part\nThe sizing arithmetic.'
+tool_list=""
+if [ -n "$tools" ]; then tool_list="\"$(printf '%s' "$tools" | sed 's/,/","/g')\""; fi
+init() { printf '{"type":"system","subtype":"init","model":"stub-claude-1","tools":[%s]}\n' "$tool_list"; }
+fail() {   # $1 = the CLI's error code, $2 = the message
+  init
+  printf '{"type":"assistant","error":"%s","message":{"model":"<synthetic>","content":[{"type":"text","text":"%s"}]}}\n' "$1" "$2"
+  printf '{"type":"result","subtype":"success","is_error":true,"result":"%s"}\n' "$2"
+  exit 1
+}
+case "${STUB_CLAUDE:-ok}" in
+  ok) ;;
+  signin) fail authentication_failed "Failed to authenticate: OAuth session expired and could not be refreshed" ;;
+  limit) fail rate_limit "You have hit your usage limit." ;;
+  badmodel)
+    printf '[claude-code:unrecognized_model] {"model":"%s"}\n' "$model" >&2
+    fail invalid_request "There is an issue with the selected model ($model). It may not exist or you may not have access to it." ;;
+  hang) sleep 1234; exit 0 ;;
+  *) echo "stub claude: unknown STUB_CLAUDE=${STUB_CLAUDE}" >&2; exit 2 ;;
+esac
+if [ "$fmt" = "text" ]; then
+  printf '%b\n' "$ANSWER"
+  exit 0
+fi
+init
+printf '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}}\n' "$ANSWER"
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$ANSWER"
+exit 0
