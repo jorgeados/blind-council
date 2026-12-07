@@ -40,12 +40,12 @@ COUNCIL_CODEX_EFFORT=xhigh COUNCIL_TIMEOUT=1200 ~/.claude/skills/blind-council/s
 
 ## Why these flags
 
-**Codex.** `codex exec -s read-only --skip-git-repo-check --ephemeral --ignore-rules --disable plugins --disable apps --disable image_generation --disable hooks -c skills.include_instructions=false -c 'notify=[]' -c 'shell_environment_policy.inherit="core"' -c mcp_servers.<name>.enabled=false … -C <seat dir> -o codex.md [-m <model>] -c model_reasoning_effort="high" - < prompt.txt`
+**Codex.** `codex exec -s read-only --skip-git-repo-check --ephemeral --ignore-rules --disable plugins --disable apps --disable image_generation --disable hooks -c skills.include_instructions=false -c 'notify=[]' -c 'shell_environment_policy.inherit="core"' -c mcp_servers.<name>.enabled=false … -C <seat dir> -o a.md [-m <model>] -c model_reasoning_effort="high" - < prompt.txt`
 
 - No `-m` by default. The config model is the one you chose, and a pinned name goes stale when the provider retires the model.
 - `-s read-only`: a seat reviews and never edits. Never widen this. The sandbox governs only codex's shell and file-patch tools, and it limits writes, not reads.
 - `--disable plugins`, `--disable apps`, `--disable image_generation`, `--disable hooks`: these run outside the sandbox. Plugins can bring skills and MCP servers, and ChatGPT apps can bring hundreds of tools, some of which send email, buy things or push commits. In a probe in October 2026, a seat under the older flags listed 386 tools; with these flags it listed 23 built-in tools and no MCP or app tool. If a later Codex drops one of these feature names, the seat stops with `Unknown feature flag`, and the status line shows it.
-- `-c mcp_servers.<name>.enabled=false`, once for each MCP server that `codex mcp list --json` reports as enabled. The script reads the names at every run; without a working python3 it reads the `[mcp_servers.<name>]` headers of `config.toml` instead. `-c 'mcp_servers={}'` does not work: in a test it left two servers listed in config.toml loaded. A server whose name a `-c` path cannot express makes the seat `UNAVAILABLE` rather than leave that server on. `codex.log` starts with a `seat setup:` line that names the servers turned off.
+- `-c mcp_servers.<name>.enabled=false`, once for each MCP server that `codex mcp list --json` reports as enabled. The script reads the names at every run; without a working python3 it reads the `[mcp_servers.<name>]` headers of `config.toml` instead. `-c 'mcp_servers={}'` does not work: in a test it left two servers listed in config.toml loaded. A server whose name a `-c` path cannot express makes the seat `UNAVAILABLE` rather than leave that server on. `a.log`, the codex seat's log, starts with a `setup:` line that names the servers turned off.
 - `-c skills.include_instructions=false`: if Codex can see this skill, for example through a skills folder shared with another agent, the seat's instructions would otherwise list every installed skill, this council's own description included. In a probe under the old flags the seat quoted that description; with this key it reports no skills list.
 - `-c 'notify=[]'`: a `notify` line in `config.toml` starts a command after every turn. The seat runs no such command.
 - `--ignore-rules`: Codex runs a command outside the sandbox when an exec-policy rule allows it. Rules come from `~/.codex/rules` and from a trusted project's `.rules` files, and every "don't ask again" approval in interactive Codex adds one. This flag keeps all of them away from the seat.
@@ -53,11 +53,11 @@ COUNCIL_CODEX_EFFORT=xhigh COUNCIL_TIMEOUT=1200 ~/.claude/skills/blind-council/s
 - `--ephemeral` keeps council runs out of the Codex session history, so they do not show up in a later `codex resume`.
 - `--skip-git-repo-check` lets the seat run outside a repository.
 - `-C` sets the working root: the repository with `--repo`, otherwise an empty directory.
-- `-o` writes only the final answer to `codex.md`. The live progress goes to `codex.log`. The prompt arrives on stdin (`-`), so no shell quoting can change it.
+- `-o` writes only the final answer to `a.md`. The live progress goes to `a.log`. The prompt arrives on stdin (`-`), so no shell quoting can change it.
 
-To check the codex seat's isolation, run `council.sh --mode independent --seats codex --question "Do your instructions list any skills, or mention a model-council skill? Answer yes or no."` and expect no. `codex mcp list --json --disable plugins --disable apps` shows which servers the script will turn off.
+To check the codex seat's isolation, run `council.sh --mode independent --seats codex --question "Do your instructions list any skills, or mention a blind-council skill? Answer yes or no."` and expect no. `codex mcp list --json --disable plugins --disable apps` shows which servers the script will turn off.
 
-**Gemini.** `python3 -I gemini_seat.py --prompt-file prompt.txt --out gemini.md --status-file gemini.status --timeout <COUNCIL_TIMEOUT minus 15>`, run from the empty seat folder. The script sends `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
+**Gemini.** `python3 -I gemini_seat.py --prompt-file prompt.txt --out b.md --status-file b.status --timeout <COUNCIL_TIMEOUT minus 15>`, run from the empty seat folder. The script sends `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
 
 - **Key in a header.** The key travels in the `x-goog-api-key` header, never in the URL. The seat follows no redirect, so the header cannot reach another host. Any message the seat writes has the key masked.
 - **Prompt in the body.** The prompt is read from `prompt.txt` and sent in the request body. It never appears on a command line, where other users of the machine could see it in `ps` and where Linux caps one argument at 128 KiB.
@@ -91,9 +91,9 @@ To check the codex seat's isolation, run `council.sh --mode independent --seats 
 | `--permission-mode dontAsk` | Denies anything not already allowed, and never prompts. |
 | `--no-session-persistence` | Saves nothing, so the run never shows up in `claude --resume`. |
 | `env -u CLAUDE_EFFORT -u CLAUDE_CODE_EFFORT_LEVEL` | A Claude desktop session exports its own effort level. Dropping these variables lets `--effort` decide. |
-| `stream-json` with partial messages | A small python3 filter writes the answer into `claude.log` as it arrives and into `claude.md` at the end. Without a working python3, the seat uses `--output-format text`, and the answer arrives in one piece at the end. |
+| `stream-json` with partial messages | A small python3 filter writes the answer into `c.log` as it arrives and into `c.md` at the end. Without a working python3, the seat uses `--output-format text`, and the answer arrives in one piece at the end. |
 
-The seat signs in the way `claude` normally does: your keychain login, or `ANTHROPIC_API_KEY`. Because settings files are skipped, an `apiKeyHelper` in `settings.json` is not used. Do not swap in `--bare`. It reads only `ANTHROPIC_API_KEY` or an `apiKeyHelper` given with `--settings`, never your keychain login, and it still lets skills run through `/skill-name`. The first lines of `claude.log` show the resolved model and the tool list (`tools: none`). Check them when isolation matters.
+The seat signs in the way `claude` normally does: your keychain login, or `ANTHROPIC_API_KEY`. Because settings files are skipped, an `apiKeyHelper` in `settings.json` is not used. Do not swap in `--bare`. It reads only `ANTHROPIC_API_KEY` or an `apiKeyHelper` given with `--settings`, never your keychain login, and it still lets skills run through `/skill-name`. The first lines of `c.log` show the resolved model and the tool list (`tools: none`). Check them when isolation matters.
 
 Every python3 call in the script uses `-I` (isolated mode), so a `json.py` in the folder the script runs from, such as a repository under review, never loads in place of Python's own `json` module.
 
@@ -118,23 +118,23 @@ The opening banner prints `seat root:`, the folder codex and claude run in. Chec
 
 ```
 $OUTDIR/
-  .model-council  marker: this folder belongs to the council, so a rerun may overwrite it
+  .review-output  marker: this folder holds the script's output, so a rerun may overwrite it
   prompt.txt      the exact shared prompt, identical for every seat (check blinding here)
-  codex.md        the answer (only when the seat answered)
-  codex.status    one line: OK model=… effort=… time=…s | UNAVAILABLE: <why and the fix> | FAILED: <why>
-  codex.log       the live output: a "seat setup:" line, the CLI header, progress, errors and the answer
-  gemini.md, gemini.status, gemini.log   (the log starts with "setup:" and "model:" lines, then one line per request)
-  claude.md, claude.status, claude.log   (the log starts with "model:" and "tools:" lines)
+  a.md            the codex seat's answer (only when the seat answered)
+  a.status        one line: OK model=… effort=… time=…s | UNAVAILABLE: <why and the fix> | FAILED: <why>
+  a.log           the live output: a "setup:" line, the CLI header, progress, errors and the answer
+  b.md, b.status, b.log   the gemini seat (the log starts with "setup:" and "model:" lines, then one line per request)
+  c.md, c.status, c.log   the claude seat (the log starts with "model:" and "tools:" lines)
 ```
 
 - Read `prompt.txt` after any run where blinding matters. It is the record of what the seats actually saw.
-- The script refuses an outdir that already holds a file it would overwrite, unless the marker is there. On every run, marker or not, it also refuses an outdir that holds a name that differs from one of its files only in case. macOS matches file names in any case, so `claude.md` would otherwise overwrite a project's `CLAUDE.md`.
+- The script refuses an outdir that already holds a file it would overwrite, unless the marker is there. On every run, marker or not, it also refuses an outdir that holds a name that differs from one of its files only in case. macOS matches file names in any case, so `a.md` would otherwise overwrite a file named `A.md`.
 - The exit code is 0 when at least one seat answered, 1 when none did, and 2 for a usage error.
 
 ## Watching the seats
 
-Do this only when the user wants to watch; the council never depends on it. Each seat streams its output live into `<outdir>/<seat>.log`. To watch one seat, run `tail -F "<outdir>/<seat>.log"`; the script prints this line for each seat when it starts. `-F` waits for a log that does not exist yet, and it follows a log that a rerun recreates. Give the user the `tail -F` lines the script printed.
+Do this only when the user wants to watch; the council never depends on it. Each seat streams its output live into `<outdir>/<letter>.log` (`a` codex, `b` gemini, `c` claude). To watch one seat, run `tail -F "<outdir>/a.log"`; the script prints this line for each seat when it starts. `-F` waits for a log that does not exist yet, and it follows a log that a rerun recreates. Give the user the `tail -F` lines the script printed.
 
 ## Adding a seat
 
-Any CLI with a one-shot, non-interactive mode can become a seat. In `council.sh`, copy the closest `run_<seat>` function (`run_claude` for a CLI with a JSON event stream) and swap the command. Add the seat name to `ALL_SEATS`; the `--seats` default, the unknown-seat message, the overwrite check and the report's seat count all follow from it. Add its lab to `lab_of`, and add the name to the `--seats` line of the usage text. In `SKILL.md`, add the seat to the seat table and a column to the synthesis matrix. Prefer a different lab. A second seat from a lab already seated adds cost without adding decorrelation, which is the only thing the council buys you.
+Any CLI with a one-shot, non-interactive mode can become a seat. In `council.sh`, copy the closest `run_<seat>` function (`run_claude` for a CLI with a JSON event stream) and swap the command. Add the seat name to `ALL_SEATS` and give it the next free letter in `file_of`; the `--seats` default, the unknown-seat message, the overwrite check and the report's seat count all follow from it. Add its lab to `lab_of`, and add the name to the `--seats` line of the usage text. In `SKILL.md`, add the seat to the seat table and a column to the synthesis matrix. Prefer a different lab. A second seat from a lab already seated adds cost without adding decorrelation, which is the only thing the council buys you.

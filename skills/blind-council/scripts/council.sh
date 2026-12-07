@@ -8,13 +8,24 @@
 #                      header, and the request declares no tools, so the seat reads no file
 #   claude  Anthropic  headless `claude -p`: fresh context, nothing loaded from the user's
 #                      setup, no write, shell or web tools (Read, Grep, Glob only with --repo)
-# Every seat gets the identical prompt (prompt.txt) and streams its output live into
-# <outdir>/<seat>.log. Portable to macOS bash 3.2: no arrays, no coreutils `timeout`.
+# Every seat gets the identical prompt (prompt.txt) and streams its output live into its log
+# in the outdir. The seats' files there have neutral one-letter names (a = codex, b = gemini,
+# c = claude), so the names alone do not tell a seat that finds the folder which other
+# models are running. Portable to macOS bash 3.2: no arrays, no coreutils `timeout`.
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-SETUP_DOC="$(dirname "$SCRIPT_DIR")/references/setup.md"
+# Follow symlinks to the script file itself, so that a link to council.sh in a bin folder
+# still finds the helper scripts that sit beside the real file.
+src="$0"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname -- "$src")" && pwd)"
+  src="$(readlink -- "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+SCRIPT_DIR="$(cd -P "$(dirname -- "$src")" && pwd)"
 ALL_SEATS="codex gemini claude"
+# Each seat writes <letter>.md (its answer), <letter>.status (one line) and <letter>.log.
+file_of() { case "$1" in codex) echo a ;; gemini) echo b ;; claude) echo c ;; esac; }
 
 CODEX_MODEL="${COUNCIL_CODEX_MODEL:-}"        # empty: no -m, so Codex uses ~/.codex/config.toml
 CODEX_EFFORT="${COUNCIL_CODEX_EFFORT:-high}"  # "config": keep the effort set in config.toml
@@ -39,7 +50,8 @@ Usage: council.sh --artifact <file> [options]
   --repo                      codex and claude may read the git repository you are in (read-only) and
                               run from its root; gemini sees only the prompt. Without it, every seat
                               runs in an empty temporary directory.
-  --outdir <dir>              where verdicts and live logs go (default: a new temporary directory)
+  --outdir <dir>              where the answers, statuses and live logs go (default: a new temporary
+                              directory). Files: a.* for codex, b.* for gemini, c.* for claude.
   -h, --help
 
 Env: COUNCIL_CODEX_MODEL (default: the Codex config model), COUNCIL_CODEX_EFFORT (default: high;
@@ -174,25 +186,28 @@ if [ "$REPO" -eq 1 ]; then
       die "--outdir $OUTDIR is inside the repository, so with --repo each seat could read the other seats' logs. Pick a directory outside $SEAT_CWD." ;;
   esac
 fi
-# Never overwrite a file this script did not write. macOS matches names in any case, so
-# claude.md in a project folder would overwrite that project's CLAUDE.md. A marker file
-# records that the outdir belongs to the council; after that, reruns may overwrite the
-# council's own files. The case check runs on every run, marker or not.
-MARKER="$OUTDIR/.model-council"
-OUT_FILES="prompt.txt"; for s in $ALL_SEATS; do OUT_FILES="$OUT_FILES $s.md $s.log $s.status"; done
+# Never overwrite a file this script did not write. A marker file records that the outdir
+# holds this script's output; after that, reruns may overwrite its files. macOS matches
+# names in any case, so a.md would also overwrite a file named A.md there: that check runs
+# on every run, marker or not. The marker's name and text say nothing about a council.
+MARKER="$OUTDIR/.review-output"
+OUT_FILES="prompt.txt"; for s in $ALL_SEATS; do b="$(file_of "$s")"; OUT_FILES="$OUT_FILES $b.md $b.log $b.status"; done
+same_name_any_case() {   # prints the entries of OUTDIR that match $1 in any case
+  find "$OUTDIR" -mindepth 1 -maxdepth 1 -iname "$1" -print 2>/dev/null | sed 's|.*/||'
+}
 for f in $OUT_FILES; do
   if [ ! -e "$MARKER" ] && [ -e "$OUTDIR/$f" ]; then
-    found="$(ls -A "$OUTDIR" | grep -iFx -- "$f" | head -1)"
+    found="$(same_name_any_case "$f" | head -1)"
     die "--outdir $OUTDIR already holds ${found:-$f}, which this run would overwrite. Use an empty directory."
   fi
-  other="$(ls -A "$OUTDIR" | grep -iFx -- "$f" | grep -vFx -- "$f" | head -1)"
-  [ -z "$other" ] || die "--outdir $OUTDIR holds $other, which $f would overwrite on this case-insensitive disk. Use another directory."
+  other="$(same_name_any_case "$f" | grep -vFx -- "$f" | head -1)"
+  [ -z "$other" ] || die "--outdir $OUTDIR holds $other, which $f would overwrite on a disk that ignores case. Use another directory."
 done
-[ -e "$MARKER" ] || echo "model-council output folder: the next council run here overwrites its files" > "$MARKER" || exit 1
+[ -e "$MARKER" ] || echo "Output of a review run. A rerun with this folder replaces prompt.txt and the a, b and c files." > "$MARKER" || exit 1
 # One run owns its outdir: clear the files an earlier run left, so nothing stale is read as
-# fresh. The check above guarantees that every name removed here is the council's own file.
-for s in $ALL_SEATS; do rm -f "$OUTDIR/$s.md" "$OUTDIR/$s.status" "$OUTDIR/$s.log"; done
-for s in $SEATS; do : > "$OUTDIR/$s.log"; done
+# fresh. The check above guarantees that every name removed here is this script's own file.
+for s in $ALL_SEATS; do b="$(file_of "$s")"; rm -f "$OUTDIR/$b.md" "$OUTDIR/$b.status" "$OUTDIR/$b.log"; done
+for s in $SEATS; do : > "$OUTDIR/$(file_of "$s").log"; done
 
 # ---- the shared prompt (identical for every seat) ----------------------------
 PROMPT="$OUTDIR/prompt.txt"
@@ -235,9 +250,8 @@ build_prompt() {   # $1 = 1 when the prompt escapes its at signs
   if [ "$MODE" = "review" ]; then
     echo "You are reviewing a document on its merits."
     echo
-    echo "Judge it honestly. If it is sound, say so plainly — \"SOUND\" with no errors is a"
+    echo "Judge it honestly. If it is sound, say so plainly: \"SOUND\" with no errors is a"
     echo "legitimate and expected verdict. Do not invent problems to appear thorough."
-    echo "Do not speculate about who wrote it. Assess only the content."
     repo_lines "$1"
     echo
     echo "$CONTRACT"
@@ -347,8 +361,26 @@ for server in json.load(sys.stdin):
   return 0
 }
 
+# Sorts a codex error line into signin, limit or model, or prints nothing. Codex prints API
+# errors as JSON after "ERROR:", so the HTTP status and the error code are read from those
+# fields first. Other lines are matched on whole phrases, never on a bare number.
+codex_error_kind() {
+  local status code
+  status="$(printf '%s\n' "$1" | sed -n 's/.*"status":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+  code="$(printf '%s\n' "$1" | sed -n 's/.*"code":[[:space:]]*"\([A-Za-z_]*\)".*/\1/p' | head -1)"
+  case "$status/$code" in
+    401/*|*/invalid_api_key|*/token_expired) echo signin; return ;;
+    429/*|*/rate_limit_exceeded|*/usage_limit_reached|*/insufficient_quota) echo limit; return ;;
+    */model_not_found) echo model; return ;;
+  esac
+  if printf '%s\n' "$1" | grep -Eiq 'not logged in|codex login|unauthorized'; then echo signin
+  elif printf '%s\n' "$1" | grep -Eiq 'usage limit|rate limit|quota exceeded'; then echo limit
+  elif printf '%s\n' "$1" | grep -Eiq 'model is not supported|newer version of codex|unknown model'; then echo model
+  fi
+}
+
 run_codex() {
-  local out="$OUTDIR/codex.md" log="$OUTDIR/codex.log" status="$OUTDIR/codex.status"
+  local out="$OUTDIR/a.md" log="$OUTDIR/a.log" status="$OUTDIR/a.status"
   local t0 m attempts off rc=1 seg used eff errl="" name mcp_off=""
   if ! command -v codex >/dev/null 2>&1; then
     echo "UNAVAILABLE: codex CLI not found on PATH" > "$status"; return
@@ -364,7 +396,7 @@ run_codex() {
   done <<EOF
 $(codex_mcp_servers)
 EOF
-  echo "seat setup: plugins, apps, image generation, hooks, notify, exec-policy rules and the skills list off; shell environment: core variables only; MCP servers off:${mcp_off:- none}" >> "$log"
+  echo "setup: plugins, apps, image generation, hooks, notify, exec-policy rules and the skills list off; shell environment: core variables only; MCP servers off:${mcp_off:- none}" >> "$log"
   # Without COUNCIL_CODEX_MODEL there is one attempt on the config model. With it,
   # a rejected override falls back to the config model, so no model name is pinned.
   attempts="config"
@@ -388,24 +420,23 @@ EOF
     fi
     rm -f "$out"
     if [ "$rc" -eq 124 ]; then
-      echo "FAILED: timed out after ${TIMEOUT}s (raise COUNCIL_TIMEOUT or lower COUNCIL_CODEX_EFFORT); see codex.log" > "$status"; return
+      echo "FAILED: timed out after ${TIMEOUT}s (raise COUNCIL_TIMEOUT or lower COUNCIL_CODEX_EFFORT); see a.log" > "$status"; return
     fi
-    if [ "$rc" -eq 130 ]; then echo "FAILED: interrupted; see codex.log" > "$status"; return; fi
-    errl="$(printf '%s\n' "$seg" | grep -E '^(ERROR|Error|error)' | head -1 | cut -c1-200)"
-    case "$errl" in
-      *"ot logged in"*|*"codex login"*|*401*|*nauthorized*)
-        echo "UNAVAILABLE: codex is not signed in; run: codex login" > "$status"; return ;;
-      *"sage limit"*|*"ate limit"*|*429*|*uota*)
-        echo "UNAVAILABLE: codex usage limit reached: $errl" > "$status"; return ;;
-      *model_not_found*|*"not supported"*|*"newer version"*|*"nknown model"*|*"does not exist"*)
+    if [ "$rc" -eq 130 ]; then echo "FAILED: interrupted; see a.log" > "$status"; return; fi
+    errl="$(printf '%s\n' "$seg" | grep -E '^(ERROR|Error|error)' | head -1 | cut -c1-300)"
+    case "$(codex_error_kind "$errl")" in
+      signin) echo "UNAVAILABLE: codex is not signed in; run: codex login" > "$status"; return ;;
+      limit)  echo "UNAVAILABLE: codex usage limit reached: $errl" > "$status"; return ;;
+      model)
         if [ "$m" != "config" ]; then
           printf '\n=== model %s was rejected; retrying with the Codex config model ===\n' "$m" >> "$log"
           continue
-        fi ;;
+        fi
+        echo "UNAVAILABLE: codex rejected the model in ~/.codex/config.toml; set COUNCIL_CODEX_MODEL to a model your account can use: $errl" > "$status"; return ;;
     esac
     break
   done
-  echo "FAILED: exit $rc${errl:+: $errl}; see codex.log" > "$status"
+  echo "FAILED: exit $rc${errl:+: $errl}; see a.log" > "$status"
 }
 
 # ---- gemini seat -------------------------------------------------------------
@@ -415,7 +446,7 @@ EOF
 # request declares no tools, so the seat cannot read files: with --repo it judges the
 # prompt only, and its status says so.
 run_gemini() {
-  local out="$OUTDIR/gemini.md" log="$OUTDIR/gemini.log" status="$OUTDIR/gemini.status" ptimeout rc
+  local out="$OUTDIR/b.md" log="$OUTDIR/b.log" status="$OUTDIR/b.status" ptimeout rc
   if [ "$PY_OK" -ne 1 ]; then
     echo "UNAVAILABLE: the gemini seat needs python3 3.7 or later, and no working python3 was found" > "$status"; return
   fi
@@ -426,10 +457,10 @@ run_gemini() {
   ( cd "$EMPTY_CWD" && run_limited "$TIMEOUT" python3 "$@" < /dev/null >> "$log" 2>&1 )
   rc=$?
   if [ "$rc" -eq 124 ]; then
-    rm -f "$out"; echo "FAILED: timed out after ${TIMEOUT}s (raise COUNCIL_TIMEOUT); see gemini.log" > "$status"; return
+    rm -f "$out"; echo "FAILED: timed out after ${TIMEOUT}s (raise COUNCIL_TIMEOUT); see b.log" > "$status"; return
   fi
-  if [ "$rc" -eq 130 ]; then rm -f "$out"; echo "FAILED: interrupted; see gemini.log" > "$status"; return; fi
-  [ -s "$status" ] || echo "FAILED: exit $rc; see gemini.log" > "$status"
+  if [ "$rc" -eq 130 ]; then rm -f "$out"; echo "FAILED: interrupted; see b.log" > "$status"; return; fi
+  [ -s "$status" ] || echo "FAILED: exit $rc; see b.log" > "$status"
 }
 
 # ---- claude seat -------------------------------------------------------------
@@ -486,8 +517,23 @@ if answer is None:
 sys.exit(3)
 '
 
+# Sorts the claude seat's errors into signin, limit or model, or prints nothing. The stream
+# filter above writes "error: <code>: <message>", where <code> is the CLI's own error field,
+# and the CLI writes tags such as [claude-code:unrecognized_model] to stderr. Phrases are
+# matched only as a fallback, for the text output used without python3.
+claude_error_kind() {   # $1 = the seat's log
+  local lines
+  lines="$(grep -E '^(error: |\[claude-code:|Error)' "$1")"
+  if printf '%s\n' "$lines" | grep -Eq '^error: authentication_failed:' \
+     || printf '%s\n' "$lines" | grep -Eiq 'not logged in|run /login|invalid api key'; then echo signin
+  elif printf '%s\n' "$lines" | grep -Eq '^error: (rate_limit|billing_error):' \
+     || printf '%s\n' "$lines" | grep -Eiq 'usage limit|rate limit'; then echo limit
+  elif printf '%s\n' "$lines" | grep -Eq '^\[claude-code:unrecognized_model\]|^error: invalid_request: (.*[^a-z_])?model([^a-z_]|$)'; then echo model
+  fi
+}
+
 run_claude() {
-  local out="$OUTDIR/claude.md" log="$OUTDIR/claude.log" status="$OUTDIR/claude.status"
+  local out="$OUTDIR/c.md" log="$OUTDIR/c.log" status="$OUTDIR/c.status"
   local t0 rc tools used errl
   if ! command -v claude >/dev/null 2>&1; then
     echo "UNAVAILABLE: claude CLI not found on PATH" > "$status"; return
@@ -520,19 +566,16 @@ run_claude() {
   fi
   rm -f "$out"
   if [ "$rc" -eq 124 ]; then
-    echo "FAILED: timed out after ${TIMEOUT}s; see claude.log" > "$status"; return
+    echo "FAILED: timed out after ${TIMEOUT}s; see c.log" > "$status"; return
   fi
-  if [ "$rc" -eq 130 ]; then echo "FAILED: interrupted; see claude.log" > "$status"; return; fi
-  errl="$(grep -E '^(error: |\[claude-code:|Error)' "$log" | head -1 | cut -c1-200)"
-  case "$errl" in
-    *uthenticat*|*ogin*|*"API key"*|*[Oo][Aa]uth*)
-      echo "UNAVAILABLE: claude CLI is not signed in; run claude, then type /login" > "$status" ;;
-    *rate_limit*|*"sage limit"*|*overloaded*|*billing*)
-      echo "UNAVAILABLE: claude usage limit reached: $errl" > "$status" ;;
-    *model*)
-      echo "FAILED: model '$CLAUDE_MODEL' was rejected; set COUNCIL_CLAUDE_MODEL to opus, sonnet or a full model name: $errl" > "$status" ;;
-    *)
-      echo "FAILED: exit $rc${errl:+: $errl}; see claude.log" > "$status" ;;
+  if [ "$rc" -eq 130 ]; then echo "FAILED: interrupted; see c.log" > "$status"; return; fi
+  errl="$(grep -E '^error: ' "$log" | head -1 | cut -c1-200)"
+  [ -n "$errl" ] || errl="$(grep -E '^(\[claude-code:|Error)' "$log" | head -1 | cut -c1-200)"
+  case "$(claude_error_kind "$log")" in
+    signin) echo "UNAVAILABLE: claude CLI is not signed in; run claude, then type /login${errl:+ ($errl)}" > "$status" ;;
+    limit)  echo "UNAVAILABLE: claude usage limit reached: $errl" > "$status" ;;
+    model)  echo "UNAVAILABLE: model '$CLAUDE_MODEL' was rejected; set COUNCIL_CLAUDE_MODEL to opus, sonnet or a full model name: $errl" > "$status" ;;
+    *)      echo "FAILED: exit $rc${errl:+: $errl}; see c.log" > "$status" ;;
   esac
 }
 
@@ -542,12 +585,14 @@ run_claude() {
   echo "outdir: $OUTDIR"
   echo "seat root: $SEAT_CWD$([ "$REPO" -eq 1 ] && echo ' (the repository; seats may read it)')"
   echo "watch live:"
-  for s in $SEATS; do echo "  tail -F \"$OUTDIR/$s.log\""; done
+  for s in $SEATS; do echo "  tail -F \"$OUTDIR/$(file_of "$s").log\"   # $s"; done
 } >&2
 for s in $SEATS; do "run_$s" & PIDS="$PIDS $!"; done
 for p in $PIDS; do   # a wait cut short by Ctrl-C returns above 128; wait again for that seat
-  wait "$p" 2>/dev/null
-  while [ $? -gt 128 ] && kill -0 "$p" 2>/dev/null; do wait "$p" 2>/dev/null; done
+  while :; do
+    wait "$p" 2>/dev/null; rc=$?
+    if [ "$rc" -le 128 ] || ! kill -0 "$p" 2>/dev/null; then break; fi
+  done
 done
 
 # ---- report ------------------------------------------------------------------
@@ -562,11 +607,14 @@ for s in $ALL_SEATS; do
     *" $s "*) ;;
     *) echo "  $s ($(lab_of "$s")): SKIPPED (not in --seats)"; continue ;;
   esac
-  st="$(head -1 "$OUTDIR/$s.status" 2>/dev/null)"
-  [ -n "$st" ] || st="FAILED: the seat wrote no status; see $s.log"
+  b="$(file_of "$s")"
+  st="$(head -1 "$OUTDIR/$b.status" 2>/dev/null)"
+  [ -n "$st" ] || st="FAILED: the seat wrote no status; see $b.log"
   echo "  $s ($(lab_of "$s")): $st"
   case "$st" in OK*) SEATED=$((SEATED + 1)); SEATED_NAMES="${SEATED_NAMES:+$SEATED_NAMES, }$s" ;; esac
 done
+FILES=""; for s in $SEATS; do FILES="${FILES:+$FILES, }$s $(file_of "$s").*"; done
+echo "files: $FILES"
 echo "seated: $SEATED / $ALL_COUNT${SEATED_NAMES:+ ($SEATED_NAMES)}"
 if [ "$SEATED" -eq 0 ]; then
   echo "ERROR: no seat answered; do not present this as a review." >&2
