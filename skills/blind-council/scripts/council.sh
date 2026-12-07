@@ -3,6 +3,9 @@
 #   codex   OpenAI     `codex exec` in a read-only sandbox, ephemeral, with every plugin,
 #                      ChatGPT app, MCP server, hook, exec-policy rule and the skills list turned
 #                      off; its shell sees only the core environment variables
+#   gemini  Google     Google's Gemini API through gemini_seat.py, with the user's own
+#                      GEMINI_API_KEY: the prompt travels in the request body, the key in a
+#                      header, and the request declares no tools, so the seat reads no file
 #   claude  Anthropic  headless `claude -p`: fresh context, nothing loaded from the user's
 #                      setup, no write, shell or web tools (Read, Grep, Glob only with --repo)
 # Every seat gets the identical prompt (prompt.txt) and streams its output live into
@@ -11,7 +14,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 SETUP_DOC="$(dirname "$SCRIPT_DIR")/references/setup.md"
-ALL_SEATS="codex claude"
+ALL_SEATS="codex gemini claude"
 
 CODEX_MODEL="${COUNCIL_CODEX_MODEL:-}"        # empty: no -m, so Codex uses ~/.codex/config.toml
 CODEX_EFFORT="${COUNCIL_CODEX_EFFORT:-high}"  # "config": keep the effort set in config.toml
@@ -32,15 +35,19 @@ Usage: council.sh --artifact <file> [options]
   --artifact <file>           the blinded document under review (review mode only)
   --question <text|file>      the original question. Required in independent mode; in review mode
                               it is shown above the document. An existing file path is read as the question.
-  --seats <list>              comma list from codex,claude (default: both)
-  --repo                      every seat may read the git repository you are in (read-only): codex and
-                              claude run from its root. Without it, every seat runs in an empty
-                              temporary directory.
+  --seats <list>              comma list from codex,gemini,claude (default: all three)
+  --repo                      codex and claude may read the git repository you are in (read-only) and
+                              run from its root; gemini sees only the prompt. Without it, every seat
+                              runs in an empty temporary directory.
   --outdir <dir>              where verdicts and live logs go (default: a new temporary directory)
   -h, --help
 
 Env: COUNCIL_CODEX_MODEL (default: the Codex config model), COUNCIL_CODEX_EFFORT (default: high;
      "config" keeps config.toml's effort),
+     GEMINI_API_KEY (required by the gemini seat), COUNCIL_GEMINI_MODEL (default: gemini-4-carbon),
+     COUNCIL_GEMINI_FALLBACK (default: gemini-3.8-flash, tried only when the API does not know the
+     first model; empty: none), COUNCIL_GEMINI_EFFORT (default: high), COUNCIL_GEMINI_MAX_TOKENS
+     (default: 65536), COUNCIL_GEMINI_BASE_URL (default: Google's v1beta API root),
      COUNCIL_CLAUDE_MODEL (default: opus), COUNCIL_CLAUDE_EFFORT (default: high),
      COUNCIL_TIMEOUT (seconds per seat, default 600)
 USAGE
@@ -137,7 +144,8 @@ EMPTY_CWD="$PRIVATE_DIR/review"
 cleanup() { rmdir "$EMPTY_CWD" "$PRIVATE_DIR" 2>/dev/null; return 0; }
 trap cleanup EXIT
 mkdir "$EMPTY_CWD" || exit 1
-# With --repo, the seats run from the repository root.
+# With --repo, codex and claude run from the repository root. The gemini seat reads no file,
+# so it always starts in the empty folder.
 if [ "$REPO" -eq 1 ]; then SEAT_CWD="$REPO_ROOT"; else SEAT_CWD="$EMPTY_CWD"; fi
 
 # Ctrl-C reaches each seat's watchdog directly, which stops its seat. The script keeps
@@ -400,6 +408,30 @@ EOF
   echo "FAILED: exit $rc${errl:+: $errl}; see codex.log" > "$status"
 }
 
+# ---- gemini seat -------------------------------------------------------------
+# Google's Gemini models through Google's Gemini API, with the user's own key
+# (GEMINI_API_KEY). gemini_seat.py reads the prompt from prompt.txt and sends it in the
+# request body; the key travels in a header, never on a command line or in a URL. The
+# request declares no tools, so the seat cannot read files: with --repo it judges the
+# prompt only, and its status says so.
+run_gemini() {
+  local out="$OUTDIR/gemini.md" log="$OUTDIR/gemini.log" status="$OUTDIR/gemini.status" ptimeout rc
+  if [ "$PY_OK" -ne 1 ]; then
+    echo "UNAVAILABLE: the gemini seat needs python3 3.7 or later, and no working python3 was found" > "$status"; return
+  fi
+  ptimeout=$(( TIMEOUT > 30 ? TIMEOUT - 15 : TIMEOUT ))   # the seat reports its own timeout first
+  set -- -I "$SCRIPT_DIR/gemini_seat.py" --prompt-file "$PROMPT" --out "$out" --status-file "$status" \
+    --timeout "$ptimeout"
+  if [ "$REPO" -eq 1 ]; then set -- "$@" --prompt-only; fi
+  ( cd "$EMPTY_CWD" && run_limited "$TIMEOUT" python3 "$@" < /dev/null >> "$log" 2>&1 )
+  rc=$?
+  if [ "$rc" -eq 124 ]; then
+    rm -f "$out"; echo "FAILED: timed out after ${TIMEOUT}s (raise COUNCIL_TIMEOUT); see gemini.log" > "$status"; return
+  fi
+  if [ "$rc" -eq 130 ]; then rm -f "$out"; echo "FAILED: interrupted; see gemini.log" > "$status"; return; fi
+  [ -s "$status" ] || echo "FAILED: exit $rc; see gemini.log" > "$status"
+}
+
 # ---- claude seat -------------------------------------------------------------
 # Reads `claude -p --output-format stream-json` events: streams the answer text into the
 # log as it arrives, notes tool calls, and writes the final answer to the file in argv[1].
@@ -519,7 +551,7 @@ for p in $PIDS; do   # a wait cut short by Ctrl-C returns above 128; wait again 
 done
 
 # ---- report ------------------------------------------------------------------
-lab_of() { case "$1" in codex) echo OpenAI ;; claude) echo Anthropic ;; esac; }
+lab_of() { case "$1" in codex) echo OpenAI ;; gemini) echo Google ;; claude) echo Anthropic ;; esac; }
 SEATED=0; SEATED_NAMES=""
 echo
 echo "===== COUNCIL RESULT ====="

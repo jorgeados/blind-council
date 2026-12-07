@@ -4,6 +4,7 @@
 |---|---|---|
 | `codex-cli` | 0.164.0 | Isolation probes (October 2026); every flag below in `--help` (December 2026) |
 | `claude` | 2.1.284, 2.1.330 | Isolation probes on 2.1.284 (October 2026); every flag below in `--help` on 2.1.330 (December 2026) |
+| Gemini API | `v1beta` generateContent | Request and response shape from Google's API reference (December 2026); tested against a local stub server only |
 
 The Codex feature names appear in `codex features list`, and the Codex `-c` keys pass `codex exec --strict-config`.
 
@@ -12,9 +13,10 @@ The Codex feature names appear in `codex features list`, and the Codex `-c` keys
 | Seat | CLI and lab | Default model | Effort | Can it change anything? |
 |---|---|---|---|---|
 | `codex` | `codex exec`, OpenAI | No `-m` is passed, so Codex uses the `model` line in `~/.codex/config.toml`: your configured model | `high` | No. The `-s read-only` sandbox blocks writes by its shell and patch tools. The script turns off the plugins, ChatGPT apps, MCP servers, image generation, hooks, notify command and exec-policy rules that would run outside that sandbox. Its shell sees only the core environment variables. It can still read files outside its folder |
+| `gemini` | Gemini API (`gemini_seat.py`), Google | `gemini-4-carbon`, then `gemini-3.8-flash` if the API does not know the first | `high` thinking level | No. The request declares no tools, so the model cannot read files, run commands or fetch pages. With `--repo` it judges the prompt only |
 | `claude` | `claude -p`, Anthropic | The `opus` alias | `high` | No. It has no tools, or only Read, Grep and Glob with `--repo` |
 
-Each seat's status line reports the model that actually answered. Codex and Claude print it in their own output, and the script reads it from there.
+Each seat's status line reports the model that actually answered. Codex and Claude print it in their own output, and the script reads it from there. The Gemini API returns it as `modelVersion`, and the gemini seat refuses an answer from a model whose name does not start with `gemini-`.
 
 ## Environment overrides
 
@@ -22,6 +24,12 @@ Each seat's status line reports the model that actually answered. Codex and Clau
 |---|---|---|
 | `COUNCIL_CODEX_MODEL` | unset | Passes `-m <model>`. If Codex rejects the name, the seat retries once with the config model, so a stale name cannot break the seat. |
 | `COUNCIL_CODEX_EFFORT` | `high` | Passed as `-c model_reasoning_effort="<level>"`. The accepted levels depend on the model. The value `config` keeps the config's own level, which may be slow: one call can take minutes. |
+| `GEMINI_API_KEY` | unset | Your key from Google AI Studio. Without it the gemini seat reports `UNAVAILABLE` and makes no call. |
+| `COUNCIL_GEMINI_MODEL` | `gemini-4-carbon` | The first model tried. Gemini 4 Carbon has no free tier; on a key without billing, use a model that has one, such as `gemini-3.8-flash`. `gemini_seat.py --list-models` lists the models your key can call. |
+| `COUNCIL_GEMINI_FALLBACK` | `gemini-3.8-flash` | Tried only when the API does not know the first model (HTTP 404). Set it to an empty value to turn the fallback off. |
+| `COUNCIL_GEMINI_EFFORT` | `high` | The thinking level: `minimal`, `low`, `medium`, `high` or `xhigh` (the levels a model accepts vary), or `default` to send none. |
+| `COUNCIL_GEMINI_MAX_TOKENS` | `65536` | The output budget for thinking and answer together. |
+| `COUNCIL_GEMINI_BASE_URL` | Google's `v1beta` root | For tests and proxies. It must be `https`, or `http` to a loopback address. |
 | `COUNCIL_CLAUDE_MODEL` | `opus` | An alias (`opus`, `sonnet`) or a full model name. |
 | `COUNCIL_CLAUDE_EFFORT` | `high` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `COUNCIL_TIMEOUT` | `600` | Seconds allowed for each seat. |
@@ -49,6 +57,27 @@ COUNCIL_CODEX_EFFORT=xhigh COUNCIL_TIMEOUT=1200 ~/.claude/skills/blind-council/s
 
 To check the codex seat's isolation, run `council.sh --mode independent --seats codex --question "Do your instructions list any skills, or mention a model-council skill? Answer yes or no."` and expect no. `codex mcp list --json --disable plugins --disable apps` shows which servers the script will turn off.
 
+**Gemini.** `python3 -I gemini_seat.py --prompt-file prompt.txt --out gemini.md --status-file gemini.status --timeout <COUNCIL_TIMEOUT minus 15>`, run from the empty seat folder. The script sends `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
+
+- **Key in a header.** The key travels in the `x-goog-api-key` header, never in the URL. The seat follows no redirect, so the header cannot reach another host. Any message the seat writes has the key masked.
+- **Prompt in the body.** The prompt is read from `prompt.txt` and sent in the request body. It never appears on a command line, where other users of the machine could see it in `ps` and where Linux caps one argument at 128 KiB.
+- **No tools.** The request names no tools, so the model can only read the prompt and answer.
+- **Thinking.** `generationConfig.thinkingConfig.thinkingLevel` is set from `COUNCIL_GEMINI_EFFORT`, and `generationConfig.maxOutputTokens` from `COUNCIL_GEMINI_MAX_TOKENS`.
+- **Long thinking.** When a request stops at the per-request output limit, the API returns finish reason `CONTINUATION` and a `continuationToken`. The seat repeats the request with that token, up to 8 requests. If thinking uses the whole budget before any answer, the seat retries once with twice the budget.
+- **Errors** map by HTTP code and the error's fields, never by searching the message text:
+
+  | The API returns | Seat status |
+  |---|---|
+  | 401, or 400 with reason `API_KEY_INVALID` | `UNAVAILABLE`: the key was rejected |
+  | 402 | `UNAVAILABLE`: no prepaid credit left |
+  | 403 | `UNAVAILABLE`: the key's project was refused |
+  | 404 | tries the fallback model; with none left, `UNAVAILABLE` |
+  | 429 | `UNAVAILABLE`: usage limit |
+  | another 4xx | `UNAVAILABLE`, with the API's message |
+  | 5xx, a network error or a timeout | `FAILED` |
+  | a blocked prompt, or no answer after the retry | `FAILED` |
+  | an answer from a model whose name does not start with `gemini-` | `FAILED`, and the answer is discarded |
+
 **Claude.** `claude -p --model opus --effort high --tools "" --safe-mode --restricted --setting-sources "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --no-session-persistence --output-format stream-json --verbose --include-partial-messages < prompt.txt`
 
 | Flag | What it does for the seat |
@@ -73,7 +102,7 @@ Every python3 call in the script uses `-I` (isolated mode), so a `json.py` in th
 Each CLI shows its model the path of its working directory. So the path must not hint at an author or a council.
 
 - **Without `--repo`**, every seat runs in a new empty folder, `review`, inside a private parent folder, `tmp.XXXXXX`, under `$TMPDIR`. The parent holds nothing else, so a seat that lists the folder above its own finds no council files there. The script removes both folders afterwards. If the `$TMPDIR` path contains `claude`, `codex`, `gemini`, `council`, `anthropic` or `openai`, the script uses `/tmp` instead. Without `--outdir`, the script writes to a new folder named `out.XXXXXX` under `$TMPDIR`; the name says nothing about a council.
-- **With `--repo`**, codex and claude run from the root of the git repository the script starts in (`git rev-parse --show-toplevel`). The shared prompt names the repository's path. Outside a git repository the script refuses `--repo`, so a home or Documents folder is never handed to the seats. `--outdir` must be outside the repository, or the claude seat could read the other seats' live logs. The script refuses an outdir inside it, and compares the paths in lower case because macOS matches paths in any case. This refusal protects only the claude seat: the codex seat's sandbox can read files outside its folder, so it could read the logs in any outdir it found. The `--artifact` file and a `--question` file must be outside the repository too, so that no seat finds them, or the conclusions written beside them; the script refuses them inside it with the same check.
+- **With `--repo`**, codex and claude run from the root of the git repository the script starts in (`git rev-parse --show-toplevel`). The gemini seat reads no file and still starts in the empty folder; its status says `OK (prompt only)`. The shared prompt names the repository's path. Outside a git repository the script refuses `--repo`, so a home or Documents folder is never handed to the seats. `--outdir` must be outside the repository, or the claude seat could read the other seats' live logs. The script refuses an outdir inside it, and compares the paths in lower case because macOS matches paths in any case. This refusal protects only the claude seat: the codex seat's sandbox can read files outside its folder, so it could read the logs in any outdir it found. The `--artifact` file and a `--question` file must be outside the repository too, so that no seat finds them, or the conclusions written beside them; the script refuses them inside it with the same check.
 - **`@` in a `--repo` prompt.** The script writes a backslash before every `@` in `prompt.txt`, and adds one line telling the seats to read `\@` as `@`. All seats still get the same bytes. Reason: `claude -p` attaches a repository file named by `@<path>`. So text such as `@dataclass`, `@param`, a scoped npm package or an e-mail address would add unrelated files to its input without notice, and an attached `AGENTS.md` can name the author. claude leaves `\@` alone, and codex attaches nothing either way. In a test in October 2026, a real claude seat asked about `@src/my-widget-config.ts` quoted that file without the escape and found no attached file with it. Without `--repo` nothing is attached: claude has no tools.
 
 The opening banner prints `seat root:`, the folder codex and claude run in. Check it after any `--repo` run.
@@ -94,6 +123,7 @@ $OUTDIR/
   codex.md        the answer (only when the seat answered)
   codex.status    one line: OK model=… effort=… time=…s | UNAVAILABLE: <why and the fix> | FAILED: <why>
   codex.log       the live output: a "seat setup:" line, the CLI header, progress, errors and the answer
+  gemini.md, gemini.status, gemini.log   (the log starts with "setup:" and "model:" lines, then one line per request)
   claude.md, claude.status, claude.log   (the log starts with "model:" and "tools:" lines)
 ```
 
