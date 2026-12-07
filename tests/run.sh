@@ -58,8 +58,8 @@ equal() { [ "$1" = "$2" ]; }
 same_file() { [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; }
 absent() { [ ! -e "$1" ]; }
 gone() {   # gone <pid>: the process has ended (a zombie counts), within 5 seconds
-  local i state
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  local state
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     state="$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')"
     case "$state" in ''|Z*) return 0 ;; esac
     sleep 0.25
