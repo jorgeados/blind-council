@@ -1,5 +1,7 @@
 # blind-council
 
+[![tests](https://github.com/jorgeados/blind-council/actions/workflows/ci.yml/badge.svg)](https://github.com/jorgeados/blind-council/actions/workflows/ci.yml)
+
 Blind review of agent output by models from three labs. Codex (OpenAI), Gemini (Google) and a fresh Claude
 (Anthropic) each judge the same document without being told who wrote it or that other models review it too.
 Each seat runs read-only, with your plugins and tool servers turned off. The agent that called them then
@@ -146,11 +148,12 @@ council finds more real errors than its best single seat, and at what cost in fa
   output folder or the other seats' processes. The names keep what it finds uninformative.
 - **With `--repo`, the gemini seat sees only the prompt.** Paste the code the claims depend on into the
   document, so that all three seats share that evidence.
-- **Tested on macOS** with codex-cli 0.164.0. The gemini seat's automated tests use a local stub server;
-  against Google's API it has answered once, in the example above. The claude seat has not answered in a run
-  of this version: its isolation was probed in October 2026 on claude 2.1.284, its flags were checked against
-  claude 2.1.330, and the recording machine's sign-in had expired. The CI workflow covers Linux and has not
-  run yet. On Windows, only WSL (Windows Subsystem for Linux) can work, and it is untested.
+- **The real seats have run on macOS only,** with codex-cli 0.164.0. The gemini seat's automated tests use a
+  local stub server; against Google's API it has answered once, in the example above. The claude seat has not
+  answered in a run of this version: its isolation was probed in October 2026 on claude 2.1.284, its flags
+  were checked against claude 2.1.330, and the recording machine's sign-in had expired. CI runs shellcheck and
+  the offline tests on Ubuntu and macOS. On Windows, only WSL (Windows Subsystem for Linux) can work, and it
+  is untested.
 - **Each seat runs under your own account** and that provider's terms.
 - **CLIs change.** After an upgrade, rerun the isolation checks in setup.md.
 
