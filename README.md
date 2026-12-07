@@ -178,6 +178,12 @@ The author designed it, directed each change and decided what to keep. Claude Co
 documentation. The isolation claims rest on dated probes, recorded in setup.md. [CHANGELOG.md](CHANGELOG.md)
 gives the history.
 
+## Related
+
+[agent-skills](https://github.com/jorgeados/agent-skills) holds ten more skills by the same author. Two of
+them call this council: product-loop (an outside read of the demand case, a design bake-off with blind
+judges, and a fallback plan review) and idea-tournament (an optional cross-check of the top three ideas).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

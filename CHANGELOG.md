@@ -21,9 +21,11 @@ Dates are months. Until the public release the project lived in a private skills
 
 ## 2026-11
 
-- Google closed the Gemini CLI's Google sign-in for individual accounts, so the gemini seat moved to Google's
-  Antigravity CLI. That version never shipped: Google's Antigravity FAQ said that using a consumer Antigravity
-  sign-in from third-party software breaks Google's terms, and it pointed coding agents to an API key. The
+- Google had closed the Gemini CLI's Google sign-in for individual accounts on 18 June 2026
+  ([Google's notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)),
+  so the gemini seat moved to Google's Antigravity CLI. That version was never released:
+  [Google's Antigravity FAQ](https://antigravity.google/docs/faq) says that Antigravity credentials may not
+  be used inside third-party software, and it points third-party coding agents to a Gemini API key. The
   Gemini API seat above replaced it.
 
 ## 2026-10
