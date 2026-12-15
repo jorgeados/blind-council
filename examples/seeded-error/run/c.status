@@ -1,0 +1,1 @@
+UNAVAILABLE: claude CLI is not signed in; run claude, then type /login (error: authentication_failed: Failed to authenticate: OAuth session expired and could not be refreshed)

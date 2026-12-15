@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Stand-in for the Codex CLI in the offline tests. It records how council.sh called it
+# (arguments, working directory, environment and stdin) in STUB_LOG_DIR, then acts as
+# STUB_CODEX says: ok (default), signin, limit, reject-override, reject-all, number or hang.
+set -u
+log_dir="${STUB_LOG_DIR:?STUB_LOG_DIR is not set}"
+if [ "${1:-}" = "mcp" ]; then   # codex mcp list --json ...
+  printf '%s\n' "$*" > "$log_dir/codex-mcp.argv"
+  printf '%s\n' "${STUB_CODEX_MCP:-[]}"
+  exit 0
+fi
+{ echo "--- call"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$log_dir/codex.argv"
+pwd -P > "$log_dir/codex.cwd"
+env | LC_ALL=C sort > "$log_dir/codex.env"
+cat > "$log_dir/codex.stdin"
+out=""; model=""; prev=""
+for a in "$@"; do
+  case "$prev" in -o) out="$a" ;; -m) model="$a" ;; esac
+  prev="$a"
+done
+echo "OpenAI Codex (stub)"
+echo "model: ${model:-stub-codex-config}"
+echo "reasoning effort: high"
+rejected() {
+  printf 'ERROR: {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The %s model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}\n' "$1"
+  exit 1
+}
+case "${STUB_CODEX:-ok}" in
+  ok) ;;
+  signin) echo "Error: Not logged in. Run codex login to sign in."; exit 1 ;;
+  limit)
+    echo 'ERROR: {"type":"error","status":429,"error":{"type":"usage_limit_reached","message":"You have hit your usage limit.","code":"usage_limit_reached"}}'
+    exit 1 ;;
+  reject-override) [ -z "$model" ] || rejected "$model" ;;
+  reject-all) rejected "${model:-stub-codex-config}" ;;
+  number) echo "ERROR: stream disconnected after 14012 bytes; request 4019 failed"; exit 1 ;;
+  hang)   # like codex, run a command in a process group of its own, then wait
+    perl -e 'setpgrp(0, 0); exec "sleep", "1234"' &
+    echo "$!" > "$log_dir/codex-grandchild.pid"
+    sleep 1234
+    exit 0 ;;
+  *) echo "stub codex: unknown STUB_CODEX=${STUB_CODEX}" >&2; exit 2 ;;
+esac
+[ -n "$out" ] || { echo "stub codex: no -o file" >&2; exit 2; }
+cat > "$out" <<'ANSWER'
+VERDICT: FLAWED
+CONFIDENCE: high
+
+## Errors
+The sizing section multiplies by 12 where the text says weekly.
+
+## Missing
+None
+
+## Disagreements
+None
+
+## Would change
+Multiply by 52.
+
+## Strongest part
+The rollout order.
+ANSWER
+echo "codex stub answered"
+exit 0

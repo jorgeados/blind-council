@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stand-in for python3 in the offline tests: it records each command line in STUB_LOG_DIR,
+# so a test can prove that the prompt never travels as an argument, then runs the real
+# python3 (STUB_REAL_PYTHON3). STUB_PYTHON_BROKEN=1 makes it fail like a broken python3.
+if [ "${STUB_PYTHON_BROKEN:-0}" = 1 ]; then echo "python3 (stub): broken on purpose" >&2; exit 127; fi
+{ echo "--- call"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "${STUB_LOG_DIR:?STUB_LOG_DIR is not set}/python3.argv"
+exec "${STUB_REAL_PYTHON3:?STUB_REAL_PYTHON3 is not set}" "$@"
