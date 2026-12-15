@@ -405,9 +405,9 @@ codex_error_kind() {
     429/*|*/rate_limit_exceeded|*/usage_limit_reached|*/insufficient_quota) echo limit; return ;;
     */model_not_found) echo model; return ;;
   esac
-  if printf '%s\n' "$1" | grep -Eiq 'not logged in|codex login|unauthorized'; then echo signin
-  elif printf '%s\n' "$1" | grep -Eiq 'usage limit|rate limit|quota exceeded'; then echo limit
-  elif printf '%s\n' "$1" | grep -Eiq 'model is not supported|newer version of codex|unknown model'; then echo model
+  if grep -Eiq 'not logged in|codex login|unauthorized' <<<"$1"; then echo signin
+  elif grep -Eiq 'usage limit|rate limit|quota exceeded' <<<"$1"; then echo limit
+  elif grep -Eiq 'model is not supported|newer version of codex|unknown model' <<<"$1"; then echo model
   fi
 }
 
@@ -556,11 +556,11 @@ sys.exit(3)
 claude_error_kind() {   # $1 = the seat's log
   local lines
   lines="$(grep -E '^(error: |\[claude-code:|Error)' "$1")"
-  if printf '%s\n' "$lines" | grep -Eq '^error: authentication_failed:' \
-     || printf '%s\n' "$lines" | grep -Eiq 'not logged in|run /login|invalid api key'; then echo signin
-  elif printf '%s\n' "$lines" | grep -Eq '^error: (rate_limit|billing_error):' \
-     || printf '%s\n' "$lines" | grep -Eiq 'usage limit|rate limit'; then echo limit
-  elif printf '%s\n' "$lines" | grep -Eq '^\[claude-code:unrecognized_model\]|^error: invalid_request: (.*[^a-z_])?model([^a-z_]|$)'; then echo model
+  if grep -Eq '^error: authentication_failed:' <<<"$lines" \
+     || grep -Eiq 'not logged in|run /login|invalid api key' <<<"$lines"; then echo signin
+  elif grep -Eq '^error: (rate_limit|billing_error):' <<<"$lines" \
+     || grep -Eiq 'usage limit|rate limit' <<<"$lines"; then echo limit
+  elif grep -Eq '^\[claude-code:unrecognized_model\]|^error: invalid_request: (.*[^a-z_])?model([^a-z_]|$)' <<<"$lines"; then echo model
   fi
 }
 
