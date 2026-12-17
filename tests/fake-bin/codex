@@ -12,6 +12,12 @@ fi
 { echo "--- call"; for a in "$@"; do printf '%s\n' "$a"; done; } >> "$log_dir/codex.argv"
 pwd -P > "$log_dir/codex.cwd"
 env | LC_ALL=C sort > "$log_dir/codex.env"
+ls -A "${CODEX_HOME:?}" > "$log_dir/codex.home"
+cat "$CODEX_HOME/auth.json" > "$log_dir/codex.auth" 2>/dev/null
+case "${STUB_CODEX_REFRESH:-}" in   # a token refresh: write through the link, or replace it with a file
+  write) echo "refreshed" > "$CODEX_HOME/auth.json" ;;
+  replace) rm -f "$CODEX_HOME/auth.json"; echo "refreshed" > "$CODEX_HOME/auth.json" ;;
+esac
 cat > "$log_dir/codex.stdin"
 out=""; model=""; prev=""
 for a in "$@"; do

@@ -185,7 +185,20 @@ case "$base" in
 esac
 PRIVATE_DIR="$(mktemp -d "${base%/}/tmp.XXXXXX")" || { echo "ERROR: cannot create a temporary directory" >&2; exit 1; }
 EMPTY_CWD="$PRIVATE_DIR/review"
-cleanup() { rmdir "$EMPTY_CWD" "$PRIVATE_DIR" 2>/dev/null; return 0; }
+CODEX_REAL_HOME="${CODEX_HOME:-$HOME/.codex}"
+CODEX_SEAT_HOME=""   # set by make_codex_home when the codex seat needs a home of its own
+cleanup() {
+  rmdir "$EMPTY_CWD" "$PRIVATE_DIR" 2>/dev/null
+  if [ -n "$CODEX_SEAT_HOME" ]; then
+    # Codex writes a refreshed sign-in through the link. If a version replaces the link with a file
+    # instead, put that file back, or the user's own Codex would be left with an expired sign-in.
+    if [ -f "$CODEX_SEAT_HOME/auth.json" ] && [ ! -L "$CODEX_SEAT_HOME/auth.json" ]; then
+      mv -f "$CODEX_SEAT_HOME/auth.json" "$CODEX_REAL_HOME/auth.json"
+    fi
+    rm -rf "$CODEX_SEAT_HOME"   # links and Codex's own new files; rm does not follow the links
+  fi
+  return 0
+}
 trap cleanup EXIT
 mkdir "$EMPTY_CWD" || exit 1
 # With --repo, codex and claude run from the repository root. The gemini seat reads no file,
@@ -380,6 +393,27 @@ elapsed() { echo $(( $(date +%s) - $1 )); }
 # the seat's instructions: otherwise the seat learns that a council exists.
 CODEX_SEAT_FLAGS="--disable plugins --disable apps --disable image_generation --disable hooks"
 
+# Codex adds the AGENTS.md (or AGENTS.override.md) of its home folder to every session, and no flag
+# or setting turns that off. The seat would then read the user's personal instructions, which can name
+# the author, ask for another answer format or hold private details. So when the home holds such a
+# file, the seat runs with a temporary home: a link to every other entry of the real one.
+codex_home_has_instructions() { [ -s "$CODEX_REAL_HOME/AGENTS.md" ] || [ -s "$CODEX_REAL_HOME/AGENTS.override.md" ]; }
+make_codex_home() {
+  local entry name
+  codex_home_has_instructions || return 0
+  # A sign-in kept in the system keyring belongs to the path of the real home. Without an auth.json
+  # or an API key the seat could not sign in from another home, so it keeps the real one and says so.
+  [ -f "$CODEX_REAL_HOME/auth.json" ] || [ -n "${CODEX_API_KEY:-}" ] || return 0
+  CODEX_REAL_HOME="$(cd "$CODEX_REAL_HOME" && pwd -P)"
+  CODEX_SEAT_HOME="$(mktemp -d "${base%/}/tmp.XXXXXX")" || { echo "ERROR: cannot create a temporary directory" >&2; exit 1; }
+  for entry in "$CODEX_REAL_HOME"/* "$CODEX_REAL_HOME"/.[!.]*; do
+    [ -e "$entry" ] || continue
+    name="${entry##*/}"
+    case "$(lc "$name")" in agents.md|agents.override.md) continue ;; esac
+    ln -s "$entry" "$CODEX_SEAT_HOME/$name" || { echo "ERROR: cannot link $name into the codex seat's home" >&2; exit 1; }
+  done
+}
+
 # Prints the name of each MCP server Codex would start for the seat, one per line.
 codex_mcp_servers() {
   if [ "$PY_OK" -eq 1 ]; then
@@ -413,11 +447,16 @@ codex_error_kind() {
 
 run_codex() {
   local out="$OUTDIR/a.md" log="$OUTDIR/a.log" status="$OUTDIR/a.status"
-  local t0 m attempts off rc=1 seg used eff errl="" name mcp_off=""
+  local t0 m attempts off rc=1 seg used eff errl="" name mcp_off="" home_note="" read_note=""
   if ! command -v codex >/dev/null 2>&1; then
     echo "UNAVAILABLE: codex CLI not found on PATH" > "$status"; return
   fi
   t0=$(date +%s)
+  if [ -n "$CODEX_SEAT_HOME" ]; then
+    export CODEX_HOME="$CODEX_SEAT_HOME"; home_note="; global AGENTS.md left out"
+  elif codex_home_has_instructions; then
+    home_note="; global AGENTS.md read, because the sign-in is not in auth.json"; read_note=" (read the global AGENTS.md)"
+  fi
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     case "$name" in
@@ -428,7 +467,7 @@ run_codex() {
   done <<EOF
 $(codex_mcp_servers)
 EOF
-  echo "setup: plugins, apps, image generation, hooks, notify, exec-policy rules and the skills list off; shell environment: core variables only; MCP servers off:${mcp_off:- none}" >> "$log"
+  echo "setup: plugins, apps, image generation, hooks, notify, exec-policy rules and the skills list off; shell environment: core variables only; MCP servers off:${mcp_off:- none}$home_note" >> "$log"
   # Without COUNCIL_CODEX_MODEL there is one attempt on the config model. With it,
   # a rejected override falls back to the config model, so no model name is pinned.
   attempts="config"
@@ -448,7 +487,7 @@ EOF
     if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
       used="$(printf '%s\n' "$seg" | sed -n 's/^model: //p' | head -1)"
       eff="$(printf '%s\n' "$seg" | sed -n 's/^reasoning effort: //p' | head -1)"
-      echo "OK model=${used:-unknown} effort=${eff:-unknown} time=$(elapsed "$t0")s" > "$status"; return
+      echo "OK model=${used:-unknown} effort=${eff:-unknown} time=$(elapsed "$t0")s$read_note" > "$status"; return
     fi
     rm -f "$out"
     if [ "$rc" -eq 124 ]; then
@@ -619,6 +658,7 @@ run_claude() {
   echo "watch live:"
   for s in $SEATS; do echo "  tail -F \"$OUTDIR/$(file_of "$s").log\"   # $s"; done
 } >&2
+case " $SEATS " in *" codex "*) make_codex_home ;; esac
 for s in $SEATS; do "run_$s" & PIDS="$PIDS $!"; done
 for p in $PIDS; do   # a wait cut short by Ctrl-C returns above 128; wait again for that seat
   while :; do

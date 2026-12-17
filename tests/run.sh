@@ -214,6 +214,37 @@ council --artifact "$ART" --outdir "$OUT" --seats codex
 check "without python3 the MCP names come from config.toml" has_line "$LOGS/codex.argv" "mcp_servers.from-toml.enabled=false"
 rm -f "$W/codex-home/config.toml"
 
+# The user's global AGENTS.md must not reach the seat, and the sign-in must survive a token refresh.
+new_case; E=""
+council --artifact "$ART" --outdir "$OUT" --seats codex
+check "a home without AGENTS.md is used as it is" has_line "$LOGS/codex.env" "CODEX_HOME=$W/codex-home"
+check "and the status has no note" lacks "$OUT/a.status" "AGENTS.md"
+for name in AGENTS.md AGENTS.override.md; do
+  for how in write replace; do
+    HOME2="$W/codex-home-$name-$how"; mkdir -p "$HOME2/rules"
+    echo "Personal instructions $CANARY" > "$HOME2/$name"; echo "signed-in" > "$HOME2/auth.json"; echo 'model = "x"' > "$HOME2/config.toml"
+    : > "$HOME2/.env"
+    new_case; E="CODEX_HOME=$HOME2 STUB_CODEX_REFRESH=$how"
+    council --artifact "$ART" --outdir "$OUT" --seats codex
+    SEAT_HOME="$(sed -n 's/^CODEX_HOME=//p' "$LOGS/codex.env")"
+    check "$name ($how): the seat answers" starts "$(status_of a)" "OK model="
+    check "$name ($how): the seat has another home" equal "$([ "$SEAT_HOME" != "$HOME2" ] && echo yes)" yes
+    check "$name ($how): the instructions are not in it" lacks "$LOGS/codex.home" "AGENTS"
+    check "$name ($how): the other entries are" equal "$(tr '\n' ' ' < "$LOGS/codex.home")" ".env auth.json config.toml rules "
+    check "$name ($how): the seat is signed in" has_line "$LOGS/codex.auth" "signed-in"
+    check "$name ($how): the log says so" has "$OUT/a.log" "global AGENTS.md left out"
+    check "$name ($how): a refreshed sign-in reaches the real home" has_line "$HOME2/auth.json" "refreshed"
+    check "$name ($how): the real instructions are untouched" has "$HOME2/$name" "$CANARY"
+    check "$name ($how): the temporary home is removed" absent "$SEAT_HOME"
+    check "$name ($how): its path names no lab or council" equal "$(printf '%s' "$SEAT_HOME" | grep -ciE 'claude|codex|gemini|council|anthropic|openai')" 0
+  done
+done
+rm -f "$HOME2/auth.json"
+new_case; E="CODEX_HOME=$HOME2"
+council --artifact "$ART" --outdir "$OUT" --seats codex
+check "without auth.json the seat keeps the real home" has_line "$LOGS/codex.env" "CODEX_HOME=$HOME2"
+check "and the status line says that it read AGENTS.md" contains "$(status_of a)" "(read the global AGENTS.md)"
+
 # =====================================================================================
 group "claude seat isolation"
 new_case; E="CLAUDE_EFFORT=max CLAUDE_CODE_EFFORT_LEVEL=max"

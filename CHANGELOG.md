@@ -3,6 +3,12 @@
 Dates are months. Until the public release the project lived in a private skills folder, so the entries before
 2026-12 summarize that history.
 
+## 2026-12: after the public release
+
+- The codex seat no longer reads your global `AGENTS.md`. Codex adds that file to every session and has no
+  switch against it, so the seat now runs with a temporary Codex home that links to everything else.
+- README: the codex seat's row now says that Codex's cached web search is on by default.
+
 ## 2026-12: public release
 
 - The gemini seat calls Google's Gemini API with your own `GEMINI_API_KEY` (`gemini_seat.py`, Python standard
